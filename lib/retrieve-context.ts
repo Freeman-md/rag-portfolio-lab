@@ -58,7 +58,7 @@ function normalizeText(value: string) {
     .replace(/[^a-z0-9+#.\s-]/g, " ");
 }
 
-function tokenize(value: string) {
+function tokenize(value: string): string[] {
   return normalizeText(value)
     .split(/\s+/)
     .map((token) => token.trim())
