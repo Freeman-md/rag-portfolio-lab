@@ -1,11 +1,4 @@
-export type SiteKnowledgeChunk = {
-  id: string;
-  title: string;
-  category: "profile" | "skills" | "project" | "positioning";
-  url: string;
-  keywords: string[];
-  content: string;
-};
+import { SiteKnowledgeChunk } from "./types";
 
 export const siteKnowledgeChunks: SiteKnowledgeChunk[] = [
   {
