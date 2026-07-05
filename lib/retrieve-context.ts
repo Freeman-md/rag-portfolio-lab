@@ -1,114 +1,101 @@
 import { siteKnowledgeChunks, type SiteKnowledgeChunk } from "@/lib/site-knowledge";
+import { openai } from "./openai";
 
-const STOP_WORDS = new Set([
-  "a",
-  "an",
-  "and",
-  "are",
-  "as",
-  "at",
-  "based",
-  "be",
-  "by",
-  "can",
-  "does",
-  "for",
-  "from",
-  "has",
-  "have",
-  "he",
-  "his",
-  "i",
-  "in",
-  "is",
-  "it",
-  "me",
-  "of",
-  "on",
-  "or",
-  "that",
-  "the",
-  "to",
-  "what",
-  "with",
-  "freeman",
-  "chidera",
-  "madudili",
-]);
-
-const QUERY_EXPANSIONS: Record<string, string[]> = {
-  who: ["about", "profile", "background"],
-  about: ["profile", "background"],
-  project: ["projects", "portfolio"],
-  projects: ["project", "portfolio"],
-  frontend: ["ui", "react", "vue", "nuxt", "next.js"],
-  react: ["react", "next.js"],
-  nextjs: ["next.js", "react"],
-  vue: ["vue", "nuxt"],
-  backend: ["node.js", "express", "mongodb", "postgresql"],
-  database: ["firebase", "supabase", "postgresql", "mongodb"],
-  aws: ["aws", "data visualization", "forexify"],
+type EmbeddedChunk = SiteKnowledgeChunk & {
+  embedding: number[];
 };
 
-function normalizeText(value: string) {
-  return value
-    .toLowerCase()
-    .replaceAll("next.js", "nextjs")
-    .replaceAll("node.js", "nodejs")
-    .replace(/[^a-z0-9+#.\s-]/g, " ");
+export type RetrievedChunk = SiteKnowledgeChunk & {
+  score: number;
+};
+
+const EMBEDDING_MODEL =
+  process.env.OPENAI_EMBEDDING_MODEL ?? "text-embedding-3-small";
+
+let embeddedChunksPromise: Promise<EmbeddedChunk[]> | null = null;
+
+function chunkToEmbeddingInput(chunk: SiteKnowledgeChunk) {
+  return `
+Title: ${chunk.title}
+Category: ${chunk.category}
+URL: ${chunk.url}
+Keywords: ${chunk.keywords.join(", ")}
+Content: ${chunk.content}
+  `.trim();
 }
 
-function tokenize(value: string): string[] {
-  return normalizeText(value)
-    .split(/\s+/)
-    .map((token) => token.trim())
-    .filter(Boolean)
-    .filter((token) => !STOP_WORDS.has(token));
-}
+async function createEmbedding(input: string) {
+  const response = await openai.embeddings.create({
+    model: EMBEDDING_MODEL,
+    input,
+  });
 
-function expandTerms(terms: string[]) {
-  const expanded = new Set(terms);
+  const embedding = response.data[0].embedding;
 
-  for (const term of terms) {
-    const expansions = QUERY_EXPANSIONS[term] ?? [];
-
-    for (const expansion of expansions) {
-      expanded.add(expansion);
-      expanded.add(normalizeText(expansion));
-    }
+  if (!embedding) {
+    throw new Error("Failed to create embedding.");
   }
 
-  return Array.from(expanded);
+  return embedding;
 }
 
-function scoreChunk(questionTerms: string[], chunk: SiteKnowledgeChunk) {
-  const title = normalizeText(chunk.title);
-  const content = normalizeText(chunk.content);
-  const keywords = chunk.keywords.map(normalizeText);
-
-  let score = 0;
-
-  for (const term of questionTerms) {
-    if (keywords.includes(term)) score += 6;
-    if (title.includes(term)) score += 4;
-    if (content.includes(term)) score += 1;
+function cosineSimilarity(a: number[], b: number[]) {
+  if (a.length !== b.length) {
+    throw new Error("Embedding vectors must have the same length.");
   }
 
-  return score;
+  let dotProduct = 0;
+  let magnitudeA = 0;
+  let magnitudeB = 0;
+
+  for (let i = 0; i < a.length; i++) {
+    dotProduct += a[i] * b[i];
+    magnitudeA += a[i] * a[i];
+    magnitudeB += b[i] * b[i];
+  }
+
+  if (magnitudeA === 0 || magnitudeB === 0) {
+    return 0;
+  }
+
+  return dotProduct / (Math.sqrt(magnitudeA) * Math.sqrt(magnitudeB));
 }
 
-export function retrieveRelevantContext(question: string, limit = 4) {
-  const baseTerms = tokenize(question);
-  const questionTerms = expandTerms(baseTerms);
+async function getEmbeddedChunks() {
+  if (!embeddedChunksPromise) {
+    embeddedChunksPromise = Promise.all(
+      siteKnowledgeChunks.map(async (chunk) => {
+        const embedding = await createEmbedding(chunkToEmbeddingInput(chunk));
 
-  const rankedChunks = siteKnowledgeChunks
-    .map((chunk) => ({
-      ...chunk,
-      score: scoreChunk(questionTerms, chunk),
-    }))
-    .filter((chunk) => chunk.score > 0)
+        return {
+          ...chunk,
+          embedding,
+        };
+      })
+    );
+  }
+
+  return embeddedChunksPromise;
+}
+
+export async function retrieveRelevantContext(
+  question: string,
+  limit = 4
+): Promise<RetrievedChunk[]> {
+  const questionEmbedding = await createEmbedding(question);
+  const embeddedChunks = await getEmbeddedChunks();
+
+  return embeddedChunks
+    .map((chunk) => {
+      const score = cosineSimilarity(questionEmbedding, chunk.embedding);
+
+      const { embedding, ...chunkWithoutEmbedding } = chunk;
+
+      return {
+        ...chunkWithoutEmbedding,
+        score,
+      };
+    })
     .sort((a, b) => b.score - a.score)
     .slice(0, limit);
-
-  return rankedChunks;
 }

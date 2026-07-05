@@ -17,7 +17,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const retrievedChunks = retrieveRelevantContext(message, 4);
+    const retrievedChunks = await retrieveRelevantContext(message, 4);
 
     const contextBlock =
       retrievedChunks.length > 0
@@ -28,6 +28,7 @@ export async function POST(req: Request) {
 Title: ${chunk.title}
 Category: ${chunk.category}
 URL: ${chunk.url}
+Similarity score: ${chunk.score.toFixed(4)}
 Content: ${chunk.content}
               `.trim();
             })
