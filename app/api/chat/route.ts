@@ -19,42 +19,46 @@ export async function POST(req: Request) {
 
     const retrievedChunks = await retrieveRelevantContext(message, 4);
 
-    const contextBlock =
-      retrievedChunks.length > 0
-        ? retrievedChunks
-            .map((chunk, index) => {
-              return `
-[Source ${index + 1}]
-Title: ${chunk.title}
-Category: ${chunk.category}
-URL: ${chunk.url}
-Similarity score: ${chunk.score.toFixed(4)}
-Content: ${chunk.content}
+    if (retrievedChunks.length === 0) {
+      return Response.json({
+        answer: "I don't know based on the provided website context.",
+        sources: [],
+      });
+    }
+
+    const contextBlock = retrievedChunks
+      .map((chunk, index) => {
+        return `
+                [Source ${index + 1}]
+                Title: ${chunk.title}
+                Category: ${chunk.category}
+                URL: ${chunk.url}
+                Similarity score: ${chunk.score.toFixed(4)}
+                Content: ${chunk.content}
               `.trim();
-            })
-            .join("\n\n")
-        : "No relevant website context was retrieved.";
+      })
+      .join("\n\n");
 
     const response = await openai.responses.create({
       model: process.env.OPENAI_MODEL ?? "gpt-4.1-mini",
       instructions: `
-You are Freeman's portfolio website chatbot.
+          You are Freeman's portfolio website chatbot.
 
-You must answer using only the provided website context.
+          Answer only from the retrieved website context.
 
-Rules:
-- If the provided context contains the answer, answer concisely.
-- If the provided context does not contain the answer, say: "I don't know based on the provided website context."
-- Do not invent projects, dates, employers, technologies, achievements, or personal details.
-- Do not use outside knowledge.
-- Keep answers short and factual.
+          Rules:
+          - If the retrieved context does not directly support the answer, say: "I don't know based on the provided website context."
+          - Do not use outside knowledge.
+          - Do not infer missing facts.
+          - Do not mention sources that were not provided.
+          - Keep answers short, factual, and useful.
       `.trim(),
       input: `
-Retrieved website context:
-${contextBlock}
+        Retrieved website context:
+        ${contextBlock}
 
-User question:
-${message}
+        User question:
+        ${message}
       `.trim(),
     });
 
@@ -64,7 +68,7 @@ ${message}
         id: chunk.id,
         title: chunk.title,
         url: chunk.url,
-        score: chunk.score,
+        score: Number(chunk.score).toFixed(4),
       })),
     });
   } catch (error) {

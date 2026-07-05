@@ -1,8 +1,8 @@
 import { EMBEDDING_MODEL, openai } from "./openai";
 import { EmbeddedChunk, RetrievedChunk } from "./types";
-import { chunkToEmbeddingInput } from "./helpers";
 import { supabaseServer } from "./supabase-server";
 
+const MIN_SIMILARITY = 0.35;
 
 async function createEmbedding(input: string) {
   const response = await openai.embeddings.create({
@@ -42,5 +42,6 @@ export async function retrieveRelevantContext(
     content: chunk.content,
     keywords: chunk.keywords ?? [],
     score: chunk.similarity
-  }))
+  })).filter((chunk: RetrievedChunk) => chunk.score >= MIN_SIMILARITY);
+
 }
